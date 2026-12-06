@@ -1257,6 +1257,51 @@ export function apply(ctx, config = {}) {
             sendBinary(res, 200, zip, 'application/zip', 'skills-' + stamp + '.zip')
             return
           }
+          case 'exportSkillZip': {
+            // Export ONE skill as a WorkBuddy-importable ZIP. WorkBuddy's
+            // importer extracts the ZIP and requires SKILL.md either at the
+            // archive root or inside a single top-level folder; a bare .md or
+            // a multi-skill bundle fails with "SKILL.md not found". Here every
+            // file sits at the root with SKILL.md alongside its resources, so
+            // the extracted root is itself a valid skill directory.
+            const name = String(payload.name || '')
+            const source = payload.source || undefined
+            if (!NAME_RE.test(name)) return send(res, 400, { ok: false, error: 'invalid skill name' })
+            const hit = findSkillFile(config, name, source)
+            if (!hit || !isInside(hit.root.dir, hit.file)) return send(res, 404, { ok: false, error: 'skill not found' })
+            const entries = []
+            if (hit.file.endsWith('SKILL.md')) {
+              collectDirFiles(path.dirname(hit.file), '', entries)
+            } else {
+              // Flat <name>.md skill: rename it to SKILL.md at the archive root.
+              entries.push({ name: 'SKILL.md', data: fs.readFileSync(hit.file) })
+            }
+            if (!entries.length) return send(res, 404, { ok: false, error: 'no files to export' })
+            if (entries.length > 60000) return send(res, 413, { ok: false, error: '文件数过多（超过 60000）' })
+            let totalBytes = 0
+            for (const e of entries) totalBytes += e.data.length
+            if (totalBytes > 256 * 1024 * 1024) return send(res, 413, { ok: false, error: '总大小超过 256MB' })
+            // Guarantee a valid name/description in frontmatter so WorkBuddy
+            // recognizes the skill even when the source used a flat .md.
+            const skillEntry = entries.find(e => e.name === 'SKILL.md')
+            if (skillEntry) {
+              let text = skillEntry.data.toString('utf8')
+              const parsed = parseFrontmatter(text)
+              let out
+              if (parsed.hasFrontmatter) {
+                out = patchFrontmatterKey(text, 'name', name)
+                if (!/^description\s*:/m.test((out.split('---')[1] || ''))) {
+                  out = patchFrontmatterKey(out, 'description', parsed.frontmatter.description || ('Exported skill: ' + name))
+                }
+              } else {
+                out = serializeFrontmatter({ name, description: parsed.frontmatter.description || ('Exported skill: ' + name) }, text)
+              }
+              skillEntry.data = Buffer.from(out, 'utf8')
+            }
+            const zip = makeZip(entries)
+            sendBinary(res, 200, zip, 'application/zip', name + '.zip')
+            return
+          }
           case 'create': {
             const { name, description, source, content } = payload
             if (!NAME_RE.test(String(name || ''))) return send(res, 400, { ok: false, error: '名称须为小写字母、数字与连字符' })

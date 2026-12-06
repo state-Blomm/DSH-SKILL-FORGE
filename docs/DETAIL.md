@@ -5,8 +5,8 @@
 功能：
 
 - 列出所有已安装的 skill，来源覆盖磁盘根目录（项目 `.dsh/skills`、`.agents/skills`，用户 DSH/agents `skills`，自定义目录，含目录联接/符号链接）以及 DSH 内置的 bundled/运行时 skill，显示名称、描述、来源与启用状态。顶部可按名称/描述/来源筛选，可按名称/来源/状态/大小排序，并显示总数、可见、隐藏计数。
-- 查看某个 skill 的 `SKILL.md` 正文与 frontmatter、正文大小，并可一键复制其绝对路径、以新名称复制一份、或把正文导出为本地 `.md` 文件。
-- 批量导出：表格每行可勾选，表头全选当前列表；点「导出所选 (N)」把多个 skill 打包成一个 ZIP 下载。每个 skill 保留完整目录（`SKILL.md` 及 `references/`、`themes/`、`scripts/`、`assets/` 等配套文件，二进制按原字节保存），可直接拷到其他机器或 agent 使用。ZIP 由 Host 以 STORE 模式生成，无第三方依赖。
+- 查看某个 skill 的 `SKILL.md` 正文与 frontmatter、正文大小，并可一键复制其绝对路径、以新名称复制一份、或「导出给 WorkBuddy」——把整个技能目录打成一个 ZIP（`SKILL.md` 在压缩包根部，配套资源并列，frontmatter 自动补齐 `name`/`description`），可直接导入 WorkBuddy 或其他 agent。
+- 批量导出（备份用）：表格每行可勾选，表头全选当前列表；点「导出所选 (N)」把多个 skill 打包成一个 ZIP 下载，每个 skill 保留完整目录（`SKILL.md` 及 `references/`、`themes/`、`scripts/`、`assets/` 等配套文件，二进制按原字节保存）。ZIP 由 Host 以 STORE 模式生成，无第三方依赖。注意多 skill 大包不能直接被 WorkBuddy 导入（它一次只导入一个、且要求 `SKILL.md` 在包根部），导入请用单个 skill 的「导出给 WorkBuddy」。
 - 通过切换 frontmatter 中 DSH 原生的 `disable-model-invocation` 字段控制 skill 对模型的可见性（不影响原始指令正文，且不会破坏其它复杂 YAML 字段）。
 - 在用户技能根目录新建 skill（目录式 `<name>/SKILL.md`），或删除已有 skill。
 - 安装时声明 **「制作 skill」预设模式**（`preset-make-skill`）：新建会话可选，以「skill 创作者」人设启动，挂载文件读写、文件搜索、skill 文件系统与 skill 加载工具，专门用于创建、编辑和维护 skill。
@@ -25,5 +25,6 @@
 - 全局扩展点使用带 `skill-forge` 前缀的唯一名（prompt section `skill-forge:use-skills`、`@` 源 `skill-forge`、`/` 命令贡献 `skill-forge-skills`、HTTP 路由 `/dsh-skill-forge-api`），并用 `ctx.effect` 持有 disposer，卸载即可撤销，避免与其他插件重名冲突。
 - v1.10.0 加固：frontmatter 块标量与嵌套键改写不再损坏 YAML；自生成 YAML 值统一加引号防类型漂移；复制 skill 克隆整个资源目录；批量导出跟随 junction/符号链接并有循环检测与大小上限；网络请求有重定向上限与超时，请求体按 Buffer 累积避免中文截断；详情导出使用含 frontmatter 的原文。
 - v1.11.0 右侧栏入口：在 `sidebar.right.tab.document.actions`（owner 直接给绝对路径）与 `deliverables.review.file.actions`（变更审查，owner 只给 actionUrl，经 `changes.summary` 路由与会话 cwd 解析路径）两个宿主 slot 注入安装按钮；各注册独立、用 `ctx.effect` 管理生命周期，宿主无对应 slot 时静默降级。
+- v1.12.0 WorkBuddy 导入兼容：新增 `exportSkillZip`，单 skill 导出时 `SKILL.md` 置于 ZIP 根部、资源并列、frontmatter 补齐 `name`/`description`，符合 WorkBuddy 的 `locateSkillRoot`（根部有 `SKILL.md` 或只包一层目录）。批量导出 `exportBundle` 保留为备份用途，文档标明其不可直接导入 WorkBuddy。
 
 限制：在面板中以只读方式预览 skill 正文；编辑正文请使用你熟悉的文件工具直接修改 `SKILL.md`，面板会自动反映改动。

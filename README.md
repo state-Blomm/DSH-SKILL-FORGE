@@ -29,11 +29,13 @@ skill 来源：
 
 点某一行的文档图标，会在该行正下方展开它的 `SKILL.md` frontmatter 和正文；再点一次收起。同一时间只展开一行。详情按 skill 缓存，重复展开不会重新请求。
 
-详情是**只读预览**。要改正文用文件工具编辑 `SKILL.md`，刷新面板即可反映改动。详情页里还有：正文大小、**复制路径**按钮（把 `SKILL.md` 绝对路径复制到剪贴板）、**复制一份**（以新名称在原目录克隆整个 skill，frontmatter 的 `name` 会同步改写）、**导出**（把 `SKILL.md` 正文下载成本地 `.md` 文件，不经过服务端）。
+详情是**只读预览**。要改正文用文件工具编辑 `SKILL.md`，刷新面板即可反映改动。详情页里还有：正文大小、**复制路径**按钮（把 `SKILL.md` 绝对路径复制到剪贴板）、**复制一份**（以新名称在原目录克隆整个 skill，frontmatter 的 `name` 会同步改写）、**导出给 WorkBuddy**（把整个技能目录打成一个 ZIP，`SKILL.md` 位于压缩包根部，配套资源一并保留，frontmatter 自动补齐 `name`/`description`，可直接导入 WorkBuddy 或其他 agent；这正是 WorkBuddy「导入技能」要求的格式——裸 `.md` 或多 skill 大包都会报「所选文件中未找到 SKILL.md」）。
 
 ### 2b. 批量导出
 
-表格每行左侧有复选框，表头可**全选/取消全选当前列表**。勾选多个 skill 后点工具栏的**「导出所选 (N)」**，会把它们打包成一个 ZIP 下载。每个 skill 都保留**整个技能目录**（`SKILL.md` 以及 `references/`、`themes/`、`scripts/`、`assets/` 等配套文件，二进制按原字节保存），因此导出的 skill 可直接拷到别的机器或 agent 使用，不会出现只有孤立 `.md` 的残缺技能。ZIP 在服务端生成（STORE 模式，无第三方依赖），内置/只读 skill 也会被尝试按目录导出。
+表格每行左侧有复选框，表头可**全选/取消全选当前列表**。勾选多个 skill 后点工具栏的**「导出所选 (N)」**，会把它们打包成一个 ZIP 下载。每个 skill 都保留**整个技能目录**（`SKILL.md` 以及 `references/`、`themes/`、`scripts/`、`assets/` 等配套文件，二进制按原字节保存），适合备份或拷到别的机器。ZIP 在服务端生成（STORE 模式，无第三方依赖）。
+
+注意：这个**多 skill 大包不能直接被 WorkBuddy 导入**——WorkBuddy 一次只导入一个 skill，且要求压缩包里 `SKILL.md` 在根部（或只包一层目录）。要导入 WorkBuddy，请用每个 skill 详情里的「导出给 WorkBuddy」按钮（见上一节）。
 
 ### 3. 对模型显示/隐藏
 
@@ -118,7 +120,8 @@ Host 半边注册一个 `webServer` 前缀路由 `/dsh-skill-forge-api`。除 `e
 | `create` | POST | 创建目录式 skill |
 | `delete` | POST | 删除 skill |
 | `duplicate` | POST | 以新名称克隆一个 skill（同目录，改写 frontmatter 的 `name`） |
-| `exportBundle` | POST | 把多个 skill **连同整个目录**打包成 ZIP 下载（返回 `application/zip`） |
+| `exportSkillZip` | POST | 把**单个** skill 连同整个目录打成 WorkBuddy 可导入的 ZIP（`SKILL.md` 在根部，返回 `application/zip`） |
+| `exportBundle` | POST | 把多个 skill **连同整个目录**打包成 ZIP 下载（备份用，返回 `application/zip`） |
 | `stats` | POST | 汇总统计：按来源计数、总字节、缺少 `description` 的数量等 |
 
 GitHub 搜索优先用原生 HTTPS（针对 MITM 代理做了宽松 TLS 回退），以 DSH 的 `web` 服务作为后备，并对偶发的非 JSON 响应重试一次。
@@ -177,6 +180,7 @@ GitHub 搜索优先用原生 HTTPS（针对 MITM 代理做了宽松 TLS 回退�
 - **Client 半边（`client.js`）**：注册侧栏入口、面板、GitHub 弹窗，`@` skill 候选项源（官方 `inputTriggers.registerSource`），以及「+」菜单里的 `/skills` 命令贡献（官方 `commandUi.register`，走 `ctx.inject` 等依赖就绪）。只用宿主的 React 模块和 `--dsw-alias-*` 主题变量，不引入任何 DSH Client 内部包。
 - **兼容性**：服务访问一律用软获取（`ctx.get`）并包 try/catch；每个槽位独立注册；缺少服务或槽位时降级，不影响其它插件。悬停反馈刻意做得很轻，保证深色主题下文字清晰。全局扩展点（prompt section、命令贡献、`@` 源、HTTP 路由）都使用带 `skill-forge` 前缀的唯一名，并用 `ctx.effect` 注册 disposer，避免与其它插件重名冲突、卸载时也能干净撤销。
 - **健壮性（v1.10.0）**：修复并加固了多处边界情况——frontmatter 块标量（`description: |`）被改写时不再留下孤儿缩进行；嵌套键（如 `metadata.name`）不会被顶层键替换误改；自生成的 YAML 值统一加引号，避免 `yes`/`123` 之类的类型漂移；复制 skill 会连同整个资源目录一起克隆；批量导出跟随 junction/符号链接、带循环检测与大小上限；网络请求有重定向次数上限和超时；请求体按 Buffer 累积，中文不会在分包边界被截断。
+- **WorkBuddy 导入兼容（v1.12.0）**：详情页的导出改为单 skill ZIP，`SKILL.md` 放在压缩包根部、配套资源并列、frontmatter 补齐 `name`/`description`，符合 WorkBuddy「导入技能」的 `locateSkillRoot` 规则（根部有 `SKILL.md`，或只包一层目录）。批量导出保留为备份用途并明确标注不可直接导入 WorkBuddy。
 - **右侧栏安装（v1.11.0）**：在 `sidebar.right.tab.document.actions` 与 `deliverables.review.file.actions` 两个宿主 slot 注入安装按钮；后者通过 `changes.summary` 路由与会话 cwd 解析出被审查文件的绝对路径。所有 slot 注册各自独立并以 `ctx.effect` 管理生命周期，宿主未暴露对应 slot 时静默降级，不影响面板与其它功能。
 
 ## 目录结构

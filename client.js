@@ -422,8 +422,9 @@ window.__ModuleLoader__.load({
         duplicateSkill: 'Duplicate',
         duplicateNameHint: 'Name for the copied skill',
         duplicated: 'Skill duplicated.',
-        exportSkill: 'Export',
-        exported: 'Exported as Markdown.',
+        exportSkill: 'Export for WorkBuddy',
+        exportSkillHint: 'Download this skill as a ZIP that can be imported directly into WorkBuddy / other agents (SKILL.md plus the whole folder).',
+        exported: 'Exported as a WorkBuddy-importable ZIP.',
         exportEmpty: 'Nothing to export.',
         sortBy: 'Sort',
         sortName: 'Name',
@@ -447,7 +448,7 @@ window.__ModuleLoader__.load({
         selectCol: 'Select',
         batchExported: 'Exported',
         batchUnit: 'skills',
-        batchExportHint: 'Packs each selected skill (whole folder with resources) into one ZIP.',
+        batchExportHint: 'Backup: packs selected skills (whole folders) into one ZIP. To import into WorkBuddy, use each skill\'s own “Export for WorkBuddy” button instead.',
         keywordRequired: 'Please enter a keyword first.',
         installSkill: 'Install as skill',
         installSkillHint: 'Install this SKILL.md (and its whole folder) into your DSH skills so every agent can use it.',
@@ -526,9 +527,10 @@ window.__ModuleLoader__.load({
         duplicateSkill: '复制一份',
         duplicateNameHint: '新 skill 的名称',
         duplicated: '已复制。',
-        exportSkill: '导出',
-        exported: '已导出为 Markdown。',
-        exportEmpty: '没有可导出的正文。',
+        exportSkill: '导出给 WorkBuddy',
+        exportSkillHint: '把这个 skill 打包成 ZIP（SKILL.md 连同整个目录），可直接导入 WorkBuddy 或其他 agent。',
+        exported: '已导出为可导入的 ZIP。',
+        exportEmpty: '没有可导出的内容。',
         sortBy: '排序',
         sortName: '名称',
         sortSource: '来源',
@@ -551,7 +553,7 @@ window.__ModuleLoader__.load({
         selectCol: '选择',
         batchExported: '已导出',
         batchUnit: '个技能',
-        batchExportHint: '把每个选中的技能（含完整目录资源）打包成一个 ZIP。',
+        batchExportHint: '备份用：把多个选中的技能（含完整目录）打成一个 ZIP。要导入 WorkBuddy，请用每个技能自己的「导出给 WorkBuddy」按钮。',
         keywordRequired: '请先输入关键词。',
         installSkill: '安装为 skill',
         installSkillHint: '把这个 SKILL.md（及其整个目录）安装到 DSH 技能目录，供所有 agent 使用。',
@@ -1008,23 +1010,22 @@ window.__ModuleLoader__.load({
       // Export one skill's SKILL.md as a local download (no server round trip).
       // Use `raw` (full original text incl. frontmatter) so the exported file is
       // a valid, re-importable skill — not a bare body with no name/description.
-      const exportSkill = (skill, detail) => {
+      const exportSkill = async (skill, detail) => {
+        // Export a single skill as a WorkBuddy-compatible ZIP: SKILL.md at the
+        // archive root with its whole folder beside it. A bare .md fails
+        // WorkBuddy's importer ("SKILL.md not found in the selected folder").
+        setError(null)
         try {
-          const text = (detail && typeof detail.raw === 'string' && detail.raw.trim())
-            ? detail.raw
-            : (detail && typeof detail.content === 'string' && detail.content) || ''
-          if (!text) { notify(t.exportEmpty || '没有可导出的正文'); return }
-          const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
+          const { blob, filename } = await apiDownload('exportSkillZip', { name: skill.name, source: skill.source })
           const url = URL.createObjectURL(blob)
-          let a
           try {
-            a = document.createElement('a')
+            const a = document.createElement('a')
             a.href = url
-            a.download = skill.name + '.md'
+            a.download = filename || (skill.name + '.zip')
             document.body.appendChild(a)
             a.click()
             document.body.removeChild(a)
-            notify(t.exported || '已导出')
+            notify(t.exported || '已导出为可导入的 ZIP')
           } finally {
             setTimeout(() => { try { URL.revokeObjectURL(url) } catch (e) { /* ignore */ } }, 1000)
           }
@@ -1460,7 +1461,7 @@ window.__ModuleLoader__.load({
                             onClick: () => duplicateSkill(s),
                           }, h(Icon, { name: 'copy' }), t.duplicateSkill),
                           h('button', {
-                            className: 'skm-btn',
+                            className: 'skm-btn', title: t.exportSkillHint,
                             onClick: () => exportSkill(s, d),
                           }, h(Icon, { name: 'download' }), t.exportSkill),
                         ),
