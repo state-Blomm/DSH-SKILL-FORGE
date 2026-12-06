@@ -12,6 +12,7 @@
 - 安装时声明 **「制作 skill」预设模式**（`preset-make-skill`）：新建会话可选，以「skill 创作者」人设启动，挂载文件读写、文件搜索、skill 文件系统与 skill 加载工具，专门用于创建、编辑和维护 skill。
 - 在对话里 `@` 指定 skill：向输入框注册一个 `@` 候选项源，`@` 后先出现一个 **「技能」大类**，按 Tab 或点箭头进入后原位展开全部对模型可见的 skill，带面包屑与实时筛选；直接接着输名字（如 `@pdf`）也能就地补全。选中后插入 `/skillName `，由 DSH 原生 skill 工具在发送时注入完整正文（带 60 秒本地缓存）。
 - 在「+」菜单里选 skill：注册 `/skills` 命令贡献，输入框旁的「+」菜单中多出「选择一个技能」，打开带模糊搜索的二级选择器，选中后把 `/skillName ` 插入当前草稿（已有内容则追加）。
+- 在右侧栏 / 变更审查里安装 skill：右侧栏预览一个 `SKILL.md`，或在「变更审查」diff 面板里看到 agent 刚生成的 `SKILL.md` 时，标题栏出现「安装为 skill」按钮，点一下把这个 `SKILL.md` 连同整个目录安装到用户级 `~/.dsh/skills`，所有 agent 和项目立即可用，无需重启。安装自动规范化 frontmatter 的 `name`、补齐 `description`，同名已存在则拒绝覆盖；非 `SKILL.md` 不显示该按钮。
 - GitHub 搜索新建：点顶部「从 GitHub 搜索」，按关键词搜索公开仓库（结果缓存 5 分钟）。每条结果有三个操作：**在 GitHub 打开**（在系统浏览器或右侧栏打开仓库原网页）、**直接安装**（把仓库里的 skill 连同整个技能目录下载到可写技能目录——含 `references/`、`themes/`、`scripts/` 等配套资源，二进制文件按字节保存，无需浏览器或新会话）、**采用**（跳转到「制作 skill」预设模式的新会话，并把仓库信息作为调研上下文预填）；也可直接用关键词进入制作模式。安装前可选目标根目录，默认用户级 `~/.dsh/skills`，对所有 agent 与项目可见；安装后报告文件数并标出正文引用但缺失的资源。还提供**从链接安装**：粘贴 GitHub 仓库/目录/`SKILL.md` 页面地址，直接安装其中指定的那一个 skill（目录或文件链接只装对应 skill，仓库链接装全部，分支从链接读取）。
 - 提示词增强：跳转前会尝试用本机已配置的模型（`ctx.llm` 第一个可用 provider/model）把草稿指令改写得更具体；若没有可用模型、余额不足、超时或报错，则保留原提示词并照常跳转。
 
@@ -23,5 +24,6 @@
 - 该路由在处理请求前调用 `connection.requestRejection(request)` 接入宿主准入检查（宿主/Origin 校验 + 已认证 Peer）；没有 `connection` 服务的旧宿主自动跳过，保持兼容。浏览器面板的同源请求携带已签名 Cookie，正常放行。
 - 全局扩展点使用带 `skill-forge` 前缀的唯一名（prompt section `skill-forge:use-skills`、`@` 源 `skill-forge`、`/` 命令贡献 `skill-forge-skills`、HTTP 路由 `/dsh-skill-forge-api`），并用 `ctx.effect` 持有 disposer，卸载即可撤销，避免与其他插件重名冲突。
 - v1.10.0 加固：frontmatter 块标量与嵌套键改写不再损坏 YAML；自生成 YAML 值统一加引号防类型漂移；复制 skill 克隆整个资源目录；批量导出跟随 junction/符号链接并有循环检测与大小上限；网络请求有重定向上限与超时，请求体按 Buffer 累积避免中文截断；详情导出使用含 frontmatter 的原文。
+- v1.11.0 右侧栏入口：在 `sidebar.right.tab.document.actions`（owner 直接给绝对路径）与 `deliverables.review.file.actions`（变更审查，owner 只给 actionUrl，经 `changes.summary` 路由与会话 cwd 解析路径）两个宿主 slot 注入安装按钮；各注册独立、用 `ctx.effect` 管理生命周期，宿主无对应 slot 时静默降级。
 
 限制：在面板中以只读方式预览 skill 正文；编辑正文请使用你熟悉的文件工具直接修改 `SKILL.md`，面板会自动反映改动。

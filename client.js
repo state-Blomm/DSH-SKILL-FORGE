@@ -449,6 +449,12 @@ window.__ModuleLoader__.load({
         batchUnit: 'skills',
         batchExportHint: 'Packs each selected skill (whole folder with resources) into one ZIP.',
         keywordRequired: 'Please enter a keyword first.',
+        installSkill: 'Install as skill',
+        installSkillHint: 'Install this SKILL.md (and its whole folder) into your DSH skills so every agent can use it.',
+        installingSkill: 'Installing…',
+        skillInstalled: 'Installed',
+        notSkillFile: 'Not a SKILL.md',
+        installInto: 'Install into',
       },
       zh: {
         title: '技能管理',
@@ -547,6 +553,12 @@ window.__ModuleLoader__.load({
         batchUnit: '个技能',
         batchExportHint: '把每个选中的技能（含完整目录资源）打包成一个 ZIP。',
         keywordRequired: '请先输入关键词。',
+        installSkill: '安装为 skill',
+        installSkillHint: '把这个 SKILL.md（及其整个目录）安装到 DSH 技能目录，供所有 agent 使用。',
+        installingSkill: '安装中…',
+        skillInstalled: '已安装',
+        notSkillFile: '不是 SKILL.md',
+        installInto: '安装到',
       },
     }
     const dict = () => {
@@ -654,6 +666,12 @@ window.__ModuleLoader__.load({
 .skm-install-root{gap:10px;flex-wrap:wrap;}
 .skm-gh-actions{display:flex;gap:8px;align-items:center;flex:none;}
 .skm-copy{flex:none;}
+.skm-install-skill{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:6px;
+  border:1px solid var(--dsw-alias-brand-primary);background:transparent;color:var(--dsw-alias-brand-primary);
+  font-size:12px;cursor:pointer;white-space:nowrap;}
+.skm-install-skill:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2);}
+.skm-install-skill:disabled{opacity:.6;cursor:default;}
+.skm-install-skill .skm-icon{width:14px;height:14px;flex:none;}
 .skm-nav-icon{display:block;}
 /* GitHub search modal */
 .skm-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;
@@ -1472,6 +1490,146 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // Install a SKILL.md sitting on disk (opened in the right sidebar) into a
+    // writable skill root. Shared by both right-sidebar buttons below.
+    async function installLocalPath(inputPath, options) {
+      const opts = options || {}
+      const data = await api('installLocal', {
+        path: inputPath,
+        ...(opts.name ? { name: opts.name } : {}),
+        ...(opts.source ? { source: opts.source } : {}),
+      }, { timeoutMs: 120000 })
+      return data
+    }
+
+    // Reusable button for the right sidebar's file-action seats. `getPath()`
+    // returns the absolute SKILL.md path or null when the current file is not
+    // a skill; the button hides itself in that case.
+    function InstallSkillAction(props) {
+      const t = dict()
+      const path = typeof props.getPath === 'function' ? props.getPath() : null
+      const React2 = React
+      const [busy, setBusy] = React2.useState(false)
+      const [done, setDone] = React2.useState(null)
+      const [err, setErr] = React2.useState(null)
+      if (!path) return null
+      const install = async () => {
+        setBusy(true); setErr(null); setDone(null)
+        try {
+          const data = await installLocalPath(path)
+          setDone(data.name || 'OK')
+        } catch (e) {
+          setErr(String(e && e.message || e))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h('button', {
+        type: 'button',
+        className: 'skm-install-skill',
+        title: t.installSkillHint,
+        'aria-label': t.installSkill,
+        disabled: busy,
+        onClick: install,
+      },
+        h(Icon, { name: done ? 'doc' : 'plus' }),
+        h('span', null, busy ? t.installingSkill : (done ? (t.skillInstalled + ': ' + done) : (err ? t.error : t.installSkill))),
+      )
+    }
+
+    // (1) Document-preview header: owner gives us the absolute path directly.
+    // Register a tiny component whose inject() closes over that path.
+    function registerDocumentInstallAction(ctx) {
+      let slots
+      try { slots = (ctx && ctx.slots) || (ctx && typeof ctx.get === 'function' ? ctx.get('slots') : undefined) } catch (e) { return }
+      if (!slots || typeof slots.inject !== 'function' || typeof slots.register !== 'function') return
+      const isSkill = (p) => /(^|\/)SKILL\.md$/i.test(String(p || '').replace(/\\/g, '/'))
+      const Body = (ownerProps) => {
+        const abs = ownerProps && ownerProps.absolutePath
+        return h(InstallSkillAction, { getPath: () => (isSkill(abs) ? abs : null) })
+      }
+      try {
+        if (typeof ctx.effect === 'function') {
+          ctx.effect(() => slots.inject('sidebar.right.tab.document.actions', () => slots.register({
+            name: 'sidebar.right.tab.document.actions',
+            id: 'skill-forge-install',
+            order: 50,
+          }, Body)), 'skill-forge: document install action')
+        } else {
+          slots.inject('sidebar.right.tab.document.actions', () => slots.register({
+            name: 'sidebar.right.tab.document.actions', id: 'skill-forge-install', order: 50,
+          }, Body))
+        }
+      } catch (e) { /* slot unavailable on this host — degrade gracefully */ }
+    }
+
+    // (2) Change-review/diff tab: owner props carry `actionUrl` (an authenticated
+    // /api/changes.open?sessionId&seq&index route) but NOT the file path — the
+    // summary route deliberately hides cwd. Resolve the authoritative relative
+    // path from /api/changes.summary and join it with the session's cwd.
+    function registerReviewInstallAction(ctx) {
+      let slots
+      try { slots = (ctx && ctx.slots) || (ctx && typeof ctx.get === 'function' ? ctx.get('slots') : undefined) } catch (e) { return }
+      if (!slots || typeof slots.inject !== 'function' || typeof slots.register !== 'function') return
+      const noopHook = () => null
+      const joinPath = (cwd, rel) => {
+        if (!rel) return null
+        if (/^[a-z]:[\\/]|^[\\/]/.test(rel)) return rel // already absolute
+        if (!cwd) return rel
+        return cwd.replace(/[\\/]+$/, '') + (rel.startsWith('/') || rel.startsWith('\\') ? '' : '/') + rel
+      }
+      const Body = (ownerProps) => {
+        // Call hooks UNCONDITIONALLY with no-op fallbacks so a missing standard
+        // prop can never break the review tab's hook order.
+        const useSessions = ownerProps && typeof ownerProps.useSessions === 'function' ? ownerProps.useSessions : noopHook
+        const sessionId = (ownerProps && ownerProps.sessionId)
+          || (typeof ownerProps?.actionUrl === 'string' ? (new URLSearchParams((ownerProps.actionUrl.split('?')[1] || ''))).get('sessionId') : null)
+        const actionUrl = ownerProps && ownerProps.actionUrl
+        let cwd = null
+        try {
+          cwd = useSessions(s => s && sessionId && s.byId && s.byId[sessionId] ? s.byId[sessionId].cwd : null)
+        } catch (e) { cwd = null }
+        const [relPath, setRelPath] = React.useState(null)
+        React.useEffect(() => {
+          let cancelled = false
+          setRelPath(null)
+          if (typeof actionUrl !== 'string') return undefined
+          try {
+            const u = new URL(actionUrl, typeof location !== 'undefined' ? location.href : 'http://localhost')
+            const sid = u.searchParams.get('sessionId')
+            const seq = u.searchParams.get('seq')
+            const index = Number(u.searchParams.get('index'))
+            const summaryUrl = absAppPath('/api/changes.summary') + '?' + new URLSearchParams({ sessionId: sid || '', seq: seq || '' })
+            fetch(summaryUrl, { credentials: 'same-origin' })
+              .then(r => r.ok ? r.json() : null)
+              .then(data => {
+                if (cancelled || !data) return
+                const file = Array.isArray(data.files) ? data.files[index] : null
+                setRelPath(file && typeof file.path === 'string' ? file.path : null)
+              })
+              .catch(() => {})
+          } catch (e) { /* ignore */ }
+          return () => { cancelled = true }
+        }, [actionUrl])
+        const abs = joinPath(cwd, relPath)
+        const isSkill = /(^|\/)SKILL\.md$/i.test(String(abs || '').replace(/\\/g, '/'))
+        return h(InstallSkillAction, { getPath: () => (isSkill ? abs : null) })
+      }
+      try {
+        if (typeof ctx.effect === 'function') {
+          ctx.effect(() => slots.inject('deliverables.review.file.actions', () => slots.register({
+            name: 'deliverables.review.file.actions',
+            id: 'skill-forge-install',
+            order: 60,
+          }, Body)), 'skill-forge: review install action')
+        } else {
+          slots.inject('deliverables.review.file.actions', () => slots.register({
+            name: 'deliverables.review.file.actions', id: 'skill-forge-install', order: 60,
+          }, Body))
+        }
+      } catch (e) { /* slot unavailable on this host — degrade gracefully */ }
+    }
+
     function SidebarIcon(props) {
       const size = typeof props?.size === 'number' && props.size > 0 ? props.size : 18
       return h('svg', {
@@ -1499,6 +1657,10 @@ window.__ModuleLoader__.load({
         // sidebar slots, so register them even if the slots are unavailable.
         registerSkillMentionSource(ctx)
         registerSkillCommand(ctx)
+        // Right-sidebar "install this SKILL.md" actions. Each is independent and
+        // degrades quietly on hosts that do not expose those seats.
+        registerDocumentInstallAction(ctx)
+        registerReviewInstallAction(ctx)
         const slots = (() => { try { return ctx.slots ?? ctx.get?.('slots') } catch (e) { return undefined } })()
         const layout = (() => { try { return ctx.layout ?? ctx.get?.('layout') } catch (e) { return undefined } })()
         if (!slots || typeof slots.inject !== 'function') return

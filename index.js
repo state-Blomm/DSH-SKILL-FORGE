@@ -1282,6 +1282,98 @@ export function apply(ctx, config = {}) {
             mentionCache.at = 0 // catalog changed; next @ open must re-read
             return send(res, 200, { ok: true, path: file })
           }
+          case 'installLocal': {
+            // Install a SKILL.md the user is viewing in the right sidebar (a
+            // document preview or a change-review/diff tab) into a writable
+            // skill root so every agent and project can use it. Copies the WHOLE
+            // skill folder (references/, scripts/, assets/...) — not just the
+            // .md — so the installed skill is never a broken stub.
+            let inputPath = String(payload.path || '').trim()
+            if (!inputPath) return send(res, 400, { ok: false, error: '缺少文件路径' })
+            let skillFile = inputPath
+            try {
+              if (!fs.existsSync(skillFile)) return send(res, 404, { ok: false, error: '文件不存在：' + inputPath })
+              let st = fs.statSync(skillFile)
+              if (st.isDirectory()) {
+                // Given a directory, look for its SKILL.md.
+                const candidate = path.join(skillFile, 'SKILL.md')
+                if (!fs.existsSync(candidate)) return send(res, 400, { ok: false, error: '该目录没有 SKILL.md' })
+                skillFile = candidate
+                st = fs.statSync(skillFile)
+              }
+              if (!st.isFile() || !/(^|\/)SKILL\.md$/i.test(skillFile.replace(/\\/g, '/'))) {
+                return send(res, 400, { ok: false, error: '请选择名为 SKILL.md 的文件' })
+              }
+            } catch (error) {
+              return send(res, 400, { ok: false, error: '无法读取文件：' + (error instanceof Error ? error.message : String(error)) })
+            }
+            const text = fs.readFileSync(skillFile, 'utf8')
+            const parsed = parseFrontmatter(text)
+            const dir = path.dirname(skillFile)
+            // Preferred name: frontmatter.name, then the containing folder, then
+            // an explicit override. Sanitize to the kebab-case DSH requires.
+            const rawName = String(payload.name || '').trim()
+              || String(parsed.frontmatter.name || '').trim()
+              || path.basename(dir)
+            const name = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+            if (!NAME_RE.test(name)) return send(res, 400, { ok: false, error: '无法确定合法的 skill 名称（须小写字母、数字、连字符）' })
+
+            const roots = skillRoots(homeInfo(config))
+            const source = String(payload.source || '').trim()
+            // Default to the user-level DSH root: shared by all agents/projects
+            // and durable across restarts. That is the whole point of "install".
+            const root = (source && roots.find(r => r.id === source))
+              || roots.find(r => r.id === 'user-dsh')
+              || roots[0]
+            if (!root) throw new Error('no writable skill root')
+            try { fs.mkdirSync(root.dir, { recursive: true }) } catch (error) {
+              throw new Error('无法创建目标目录：' + error.message)
+            }
+            const destDir = path.join(root.dir, name)
+            const flatFile = path.join(root.dir, name + '.md')
+            if (fs.existsSync(destDir) || fs.existsSync(flatFile)) {
+              return send(res, 409, { ok: false, error: '已存在同名 skill：' + name, name })
+            }
+
+            const files = []
+            collectDirFiles(dir, '', files)
+            fs.mkdirSync(destDir, { recursive: true })
+            let copied = 0
+            for (const f of files) {
+              const target = path.join(destDir, f.name.split('/').join(path.sep))
+              if (!isInside(destDir, target)) continue
+              try {
+                fs.mkdirSync(path.dirname(target), { recursive: true })
+                fs.writeFileSync(target, f.data)
+                copied++
+              } catch { /* skip unreadable file */ }
+            }
+            const destFile = path.join(destDir, 'SKILL.md')
+            if (!fs.existsSync(destFile)) {
+              fs.rmSync(destDir, { recursive: true, force: true })
+              return send(res, 500, { ok: false, error: '安装失败：源技能缺少 SKILL.md' })
+            }
+            // Ensure the installed skill carries a valid `name` (and a
+            // description, which DSH requires to expose it to the model).
+            let out = fs.readFileSync(destFile, 'utf8')
+            if (/^---\r?\n/.test(out)) {
+              out = patchFrontmatterKey(out, 'name', name)
+              if (!/^description\s*:/m.test(out.split('---')[1] || '')) {
+                out = patchFrontmatterKey(out, 'description', parsed.frontmatter.description || ('Installed skill: ' + name))
+              }
+            } else {
+              out = serializeFrontmatter({
+                name,
+                description: parsed.frontmatter.description || ('Installed skill: ' + name),
+              }, out)
+            }
+            fs.writeFileSync(destFile, out, 'utf8')
+            mentionCache.at = 0 // catalog changed; next @ / catalog open must re-read
+            return send(res, 200, {
+              ok: true, name, path: destFile, source: root.id, sourceLabel: root.label, files: copied,
+              message: '已安装 ' + name + '（' + copied + ' 个文件）到 ' + root.label,
+            })
+          }
           case 'installFromGithub': {
             // Install one or more SKILL.md files from a GitHub repo directly into
             // a writable skill root, without opening a browser or a chat session.

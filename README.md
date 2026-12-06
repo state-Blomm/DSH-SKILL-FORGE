@@ -68,6 +68,17 @@ bundle patch 声明一个 agent 预设（`preset-make-skill`，order 5，id `mak
 
 输入框旁的 **「+」** 菜单里会多出一项「选择一个技能」。选中它后弹出二级选择器（支持模糊搜索），挑中某个 skill 就会把 `/skillName ` 插入当前草稿；如果草稿里已有内容，会追加在后面而不是覆盖。这样「+」和 `@` 两条路径都能选 skill，区别是 `@` 直接插入、`+` 走一个带搜索的弹出面板。
 
+### 8b. 在右侧栏 / 变更审查里直接安装 skill
+
+当你在右侧栏预览一个 `SKILL.md`，或在「变更审查」（diff）面板里看到 agent 刚生成的 `SKILL.md` 时，标题栏会多出一个 **「安装为 skill」** 按钮。点一下就把这个 `SKILL.md` **连同它所在的整个目录**（`references/`、`scripts/`、素材等）安装到用户级技能目录，所有 agent 和项目立即可用，无需重启。
+
+这解决了「agent 生成了一个 skill，但只在会话的 diff 里，其他 agent 用不了」的问题——以前你得手动把那堆文件复制到技能目录，缺一个配套目录 skill 就是残的；现在在 diff 面板里一键就能装好。
+
+- 安装时会自动读取 frontmatter 的 `name`（不合规的名称会规范化为 kebab-case），并保证 `name` 和 `description` 齐全。
+- 目标固定为**用户级 `~/.dsh/skills`**，对所有 agent 可见。
+- 目标位置已有同名 skill 会拒绝安装，避免覆盖你现有的东西。
+- 非 `SKILL.md` 文件不会显示这个按钮。
+
 ### 9. GitHub 搜索与提示词增强
 
 点「从 GitHub 搜索」会打开弹窗：
@@ -102,6 +113,7 @@ Host 半边注册一个 `webServer` 前缀路由 `/dsh-skill-forge-api`。除 `e
 | `enhancePrompt` | POST | 用 `ctx.llm` 增强草稿提示词；失败时返回 `ok:false` 并带回原提示词 |
 | `searchGithub` | POST | 搜索 GitHub 仓库（带 5 分钟缓存） |
 | `installFromGithub` | POST | 把仓库里的 skill **连同整个技能目录**安装到可写 skill 根目录；可选 `skillPath` 只装指定的一个，`branch` 指定分支 |
+| `installLocal` | POST | 把本机磁盘上的 `SKILL.md` 连同整个目录安装到用户级 skills 根；供右侧栏 / 变更审查的「安装为 skill」按钮调用 |
 | `setEnabled` | POST | 切换 `disable-model-invocation` |
 | `create` | POST | 创建目录式 skill |
 | `delete` | POST | 删除 skill |
@@ -165,6 +177,7 @@ GitHub 搜索优先用原生 HTTPS（针对 MITM 代理做了宽松 TLS 回退�
 - **Client 半边（`client.js`）**：注册侧栏入口、面板、GitHub 弹窗，`@` skill 候选项源（官方 `inputTriggers.registerSource`），以及「+」菜单里的 `/skills` 命令贡献（官方 `commandUi.register`，走 `ctx.inject` 等依赖就绪）。只用宿主的 React 模块和 `--dsw-alias-*` 主题变量，不引入任何 DSH Client 内部包。
 - **兼容性**：服务访问一律用软获取（`ctx.get`）并包 try/catch；每个槽位独立注册；缺少服务或槽位时降级，不影响其它插件。悬停反馈刻意做得很轻，保证深色主题下文字清晰。全局扩展点（prompt section、命令贡献、`@` 源、HTTP 路由）都使用带 `skill-forge` 前缀的唯一名，并用 `ctx.effect` 注册 disposer，避免与其它插件重名冲突、卸载时也能干净撤销。
 - **健壮性（v1.10.0）**：修复并加固了多处边界情况——frontmatter 块标量（`description: |`）被改写时不再留下孤儿缩进行；嵌套键（如 `metadata.name`）不会被顶层键替换误改；自生成的 YAML 值统一加引号，避免 `yes`/`123` 之类的类型漂移；复制 skill 会连同整个资源目录一起克隆；批量导出跟随 junction/符号链接、带循环检测与大小上限；网络请求有重定向次数上限和超时；请求体按 Buffer 累积，中文不会在分包边界被截断。
+- **右侧栏安装（v1.11.0）**：在 `sidebar.right.tab.document.actions` 与 `deliverables.review.file.actions` 两个宿主 slot 注入安装按钮；后者通过 `changes.summary` 路由与会话 cwd 解析出被审查文件的绝对路径。所有 slot 注册各自独立并以 `ctx.effect` 管理生命周期，宿主未暴露对应 slot 时静默降级，不影响面板与其它功能。
 
 ## 目录结构
 
