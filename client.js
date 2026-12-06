@@ -112,22 +112,37 @@ window.__ModuleLoader__.load({
 
     // POST that expects a binary download (batch export ZIP). On error the
     // server still answers JSON, so detect content-type and parse accordingly.
-    async function apiDownload(op, extra) {
-      const res = await fetch(API, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.assign({ op }, extra || {})),
-      })
-      const type = (res.headers.get('content-type') || '').toLowerCase()
-      if (!res.ok) throw new Error('HTTP ' + res.status)
-      if (type.indexOf('application/json') >= 0) {
-        const data = await res.json()
-        if (!data || data.ok !== true) throw new Error((data && data.error) || 'download failed')
+    // Mirrors api()'s abort/timeout so a stalled host cannot hang the export.
+    async function apiDownload(op, extra, outerSignal) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+      const timer = controller ? setTimeout(() => controller.abort(), 180000) : undefined
+      let off
+      const onAbort = () => { try { controller && controller.abort() } catch (e) {} }
+      if (outerSignal) {
+        if (outerSignal.aborted) onAbort()
+        else { outerSignal.addEventListener('abort', onAbort); off = () => outerSignal.removeEventListener('abort', onAbort) }
       }
-      const blob = await res.blob()
-      const disposition = res.headers.get('content-disposition') || ''
-      const m = /filename="([^"]+)"/.exec(disposition)
-      return { blob, filename: m ? m[1] : 'skills.zip' }
+      try {
+        const res = await fetch(API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({ op }, extra || {})),
+          ...(controller ? { signal: controller.signal } : {}),
+        })
+        const type = (res.headers.get('content-type') || '').toLowerCase()
+        if (type.indexOf('application/json') >= 0) {
+          const data = await res.json()
+          if (!data || data.ok !== true) throw new Error((data && data.error) || 'download failed')
+        }
+        if (!res.ok) throw new Error('HTTP ' + res.status)
+        const blob = await res.blob()
+        const disposition = res.headers.get('content-disposition') || ''
+        const m = /filename="([^"]+)"/.exec(disposition)
+        return { blob, filename: m ? m[1] : 'skills.zip' }
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+        if (off) off()
+      }
     }
 
     // The "@" source presents installed skills as ONE drillable category row
@@ -284,7 +299,9 @@ window.__ModuleLoader__.load({
         try { commandUi = (scope && scope.commandUi) || (scope && typeof scope.get === 'function' ? scope.get('commandUi') : undefined) } catch (e) { return }
         if (!commandUi || typeof commandUi.register !== 'function') return
         const contribution = {
-          name: 'skills',
+          // Prefixed to avoid colliding with `/skills` contributions from other
+          // plugins (duplicate command names throw).
+          name: 'skill-forge-skills',
           label: () => dict().pickSkill || 'Pick a skill',
           description: () => dict().pickSkillHint || 'Insert a skill into the message',
           available: () => true,
@@ -321,7 +338,10 @@ window.__ModuleLoader__.load({
                   const cur = String(snapshot && snapshot.draft || '')
                   input.setDraft(cur.trim() === '' ? text : cur.replace(/\s+$/, '') + ' ' + text)
                   input.focus()
-                } catch (e) { /* insertion is best-effort; the pick still resolves */ }
+                } catch (e) {
+                  // Surface the failure instead of silently dropping the pick.
+                  try { console.warn('[skill-forge] could not insert skill', option.id, e) } catch (e2) { /* ignore */ }
+                }
               }, 0)
             },
           },
@@ -428,6 +448,7 @@ window.__ModuleLoader__.load({
         batchExported: 'Exported',
         batchUnit: 'skills',
         batchExportHint: 'Packs each selected skill (whole folder with resources) into one ZIP.',
+        keywordRequired: 'Please enter a keyword first.',
       },
       zh: {
         title: '技能管理',
@@ -525,6 +546,7 @@ window.__ModuleLoader__.load({
         batchExported: '已导出',
         batchUnit: '个技能',
         batchExportHint: '把每个选中的技能（含完整目录资源）打包成一个 ZIP。',
+        keywordRequired: '请先输入关键词。',
       },
     }
     const dict = () => {
@@ -881,8 +903,22 @@ window.__ModuleLoader__.load({
         setLoading(true); setError(null)
         try {
           const data = await api('list')
-          setSkills(data.skills || [])
+          const next = data.skills || []
+          setSkills(next)
           setRoots(data.roots || [])
+          // Drop stale selection / detail cache for skills that no longer exist
+          // (or changed name), so batch export and details never show phantoms.
+          const keys = new Set(next.map(s => s.source + '|' + s.name))
+          setSelected(prev => {
+            const live = {}
+            for (const k of Object.keys(prev)) if (prev[k] && keys.has(k)) live[k] = true
+            return live
+          })
+          setDetails(prev => {
+            const live = {}
+            for (const k of Object.keys(prev)) if (keys.has(k)) live[k] = prev[k]
+            return live
+          })
         } catch (e) {
           setError(String(e && e.message || e))
         } finally {
@@ -951,23 +987,29 @@ window.__ModuleLoader__.load({
         await run('duplicate', { name: skill.name, source: skill.source, target: trimmed }, t.duplicated || '已复制')
       }
 
-      // Export a skill's SKILL.md as a local download (no server round trip).
+      // Export one skill's SKILL.md as a local download (no server round trip).
+      // Use `raw` (full original text incl. frontmatter) so the exported file is
+      // a valid, re-importable skill — not a bare body with no name/description.
       const exportSkill = (skill, detail) => {
         try {
-          const text = (detail && typeof detail.content === 'string' && detail.content)
-            ? detail.content
-            : ''
+          const text = (detail && typeof detail.raw === 'string' && detail.raw.trim())
+            ? detail.raw
+            : (detail && typeof detail.content === 'string' && detail.content) || ''
           if (!text) { notify(t.exportEmpty || '没有可导出的正文'); return }
           const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
           const url = URL.createObjectURL(blob)
-          const a = document.createElement('a')
-          a.href = url
-          a.download = skill.name + '.md'
-          document.body.appendChild(a)
-          a.click()
-          document.body.removeChild(a)
-          setTimeout(() => { try { URL.revokeObjectURL(url) } catch (e) { /* ignore */ } }, 1000)
-          notify(t.exported || '已导出')
+          let a
+          try {
+            a = document.createElement('a')
+            a.href = url
+            a.download = skill.name + '.md'
+            document.body.appendChild(a)
+            a.click()
+            document.body.removeChild(a)
+            notify(t.exported || '已导出')
+          } finally {
+            setTimeout(() => { try { URL.revokeObjectURL(url) } catch (e) { /* ignore */ } }, 1000)
+          }
         } catch (e) {
           setError(String(e && e.message || e))
         }
@@ -987,14 +1029,17 @@ window.__ModuleLoader__.load({
         try {
           const { blob, filename } = await apiDownload('exportBundle', { skills: chosen })
           const url = URL.createObjectURL(blob)
-          const a = document.createElement('a')
-          a.href = url
-          a.download = filename
-          document.body.appendChild(a)
-          a.click()
-          document.body.removeChild(a)
-          setTimeout(() => { try { URL.revokeObjectURL(url) } catch (e) { /* ignore */ } }, 1000)
-          notify((t.batchExported || '已导出') + ' ' + chosen.length + ' ' + (t.batchUnit || '个技能'))
+          try {
+            const a = document.createElement('a')
+            a.href = url
+            a.download = filename
+            document.body.appendChild(a)
+            a.click()
+            document.body.removeChild(a)
+            notify((t.batchExported || '已导出') + ' ' + chosen.length + ' ' + (t.batchUnit || '个技能'))
+          } finally {
+            setTimeout(() => { try { URL.revokeObjectURL(url) } catch (e) { /* ignore */ } }, 1000)
+          }
           setSelected({})
         } catch (e) {
           setError(String(e && e.message || e))
@@ -1106,14 +1151,18 @@ window.__ModuleLoader__.load({
         if (details[key] && !details[key].loading) return // already cached
         setDetails(prev => Object.assign({}, prev, { [key]: { loading: true } }))
         setError(null)
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+        const timer = controller ? setTimeout(() => controller.abort(), 15000) : undefined
         try {
           const q = '?name=' + encodeURIComponent(skill.name) + '&source=' + encodeURIComponent(skill.source)
-          const res = await fetch(API + q)
+          const res = await fetch(API + q, controller ? { signal: controller.signal } : undefined)
           const data = await res.json()
           if (!data.ok) throw new Error(data.error || 'load failed')
           setDetails(prev => Object.assign({}, prev, { [key]: data.skill }))
         } catch (e) {
           setDetails(prev => Object.assign({}, prev, { [key]: { error: String(e && e.message || e) } }))
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
         }
       }
 

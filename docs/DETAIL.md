@@ -21,5 +21,7 @@
 - 使用宿主主题变量与 React 模块表，不打包任何 DSH Client 内部包。
 - 管理 API 由本插件自己的 `webServer` 前缀路由提供，不依赖 Typert 代码生成或跨包 Remote。
 - 该路由在处理请求前调用 `connection.requestRejection(request)` 接入宿主准入检查（宿主/Origin 校验 + 已认证 Peer）；没有 `connection` 服务的旧宿主自动跳过，保持兼容。浏览器面板的同源请求携带已签名 Cookie，正常放行。
+- 全局扩展点使用带 `skill-forge` 前缀的唯一名（prompt section `skill-forge:use-skills`、`@` 源 `skill-forge`、`/` 命令贡献 `skill-forge-skills`、HTTP 路由 `/dsh-skill-forge-api`），并用 `ctx.effect` 持有 disposer，卸载即可撤销，避免与其他插件重名冲突。
+- v1.10.0 加固：frontmatter 块标量与嵌套键改写不再损坏 YAML；自生成 YAML 值统一加引号防类型漂移；复制 skill 克隆整个资源目录；批量导出跟随 junction/符号链接并有循环检测与大小上限；网络请求有重定向上限与超时，请求体按 Buffer 累积避免中文截断；详情导出使用含 frontmatter 的原文。
 
 限制：在面板中以只读方式预览 skill 正文；编辑正文请使用你熟悉的文件工具直接修改 `SKILL.md`，面板会自动反映改动。

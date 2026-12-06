@@ -163,7 +163,8 @@ GitHub 搜索优先用原生 HTTPS（针对 MITM 代理做了宽松 TLS 回退�
 
 - **Host 半边（`index.js`）**：注册 HTTP 接口，从文件系统根目录和 `ctx.skills`（软获取）读取 skill，调用 `ctx.llm` 做提示词增强。
 - **Client 半边（`client.js`）**：注册侧栏入口、面板、GitHub 弹窗，`@` skill 候选项源（官方 `inputTriggers.registerSource`），以及「+」菜单里的 `/skills` 命令贡献（官方 `commandUi.register`，走 `ctx.inject` 等依赖就绪）。只用宿主的 React 模块和 `--dsw-alias-*` 主题变量，不引入任何 DSH Client 内部包。
-- **兼容性**：服务访问一律用软获取（`ctx.get`）并包 try/catch；每个槽位独立注册；缺少服务或槽位时降级，不影响其它插件。悬停反馈刻意做得很轻，保证深色主题下文字清晰。
+- **兼容性**：服务访问一律用软获取（`ctx.get`）并包 try/catch；每个槽位独立注册；缺少服务或槽位时降级，不影响其它插件。悬停反馈刻意做得很轻，保证深色主题下文字清晰。全局扩展点（prompt section、命令贡献、`@` 源、HTTP 路由）都使用带 `skill-forge` 前缀的唯一名，并用 `ctx.effect` 注册 disposer，避免与其它插件重名冲突、卸载时也能干净撤销。
+- **健壮性（v1.10.0）**：修复并加固了多处边界情况——frontmatter 块标量（`description: |`）被改写时不再留下孤儿缩进行；嵌套键（如 `metadata.name`）不会被顶层键替换误改；自生成的 YAML 值统一加引号，避免 `yes`/`123` 之类的类型漂移；复制 skill 会连同整个资源目录一起克隆；批量导出跟随 junction/符号链接、带循环检测与大小上限；网络请求有重定向次数上限和超时；请求体按 Buffer 累积，中文不会在分包边界被截断。
 
 ## 目录结构
 

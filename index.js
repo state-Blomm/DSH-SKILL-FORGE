@@ -64,39 +64,58 @@ function boolValue(value, fallback) {
   return fallback
 }
 
+// Quote a scalar so it is always parsed by YAML as a plain string. JSON string
+// literals are valid YAML double-quoted scalars and escape control characters,
+// so this avoids type drift (yes/no/true/123) and illegal leading indicators
+// (- ? { [ * & ! | > ' ") in descriptions we generate ourselves.
+function yamlScalar(value) {
+  return JSON.stringify(String(value))
+}
+
 function serializeFrontmatter(fm, body) {
+  const nl = /\r\n/.test(body) ? '\r\n' : '\n'
   const lines = ['---']
   for (const [k, v] of Object.entries(fm)) {
     if (v === undefined || v === null || v === '') continue
-    // quote values containing ':' or '#' to stay valid YAML
-    const str = String(v)
-    lines.push(`${k}: ${/[:#\n]/.test(str) ? JSON.stringify(str) : str}`)
+    lines.push(`${k}: ${yamlScalar(v)}`)
   }
   lines.push('---', '')
-  return lines.join('\n') + body
+  return lines.join(nl) + body
 }
 
 /**
- * Patch one top-level frontmatter key textually, preserving every other line
- * verbatim (comments, block scalars, lists, maps). This avoids the corruption a
- * parse-and-reserialize round trip would cause on complex frontmatter.
- * Returns the original text unchanged when the block has no frontmatter.
+ * Patch one TOP-LEVEL frontmatter key textually, preserving every other line
+ * verbatim (comments, block scalars, lists, maps). Only an unindented `key:`
+ * matches, so nested keys such as `metadata.name` are never touched. When the
+ * key held a block scalar (`key: |` / `key: >`), all of its indented child
+ * lines are consumed with it so they do not become orphan YAML. Returns the
+ * original text unchanged when the block has no frontmatter.
  */
-function patchFrontmatterKey(text, key, value) {
+function patchFrontmatterKey(text, key, value, raw) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/.exec(text)
   if (!match) return text
   const block = match[1]
   const nl = match[0].includes('\r\n') ? '\r\n' : '\n'
   const lines = block.split(/\r?\n/)
-  const keyRe = new RegExp('^(\\s*' + key + '\\s*:\\s*).*$')
+  const keyRe = new RegExp('^' + key + '\\s*:')
+  const scalar = raw ? String(value) : yamlScalar(value)
+  const out = []
   let replaced = false
-  const out = lines.map(line => {
-    const m = keyRe.exec(line)
-    if (!m) return line
-    replaced = true
-    return m[1] + String(value)
-  })
-  if (!replaced) out.push(key + ': ' + String(value))
+  let skipChildren = false
+  for (const line of lines) {
+    if (skipChildren && /^\s+/.test(line)) continue // drop old block-scalar body
+    skipChildren = false
+    if (keyRe.test(line)) {
+      replaced = true
+      // We intentionally drop any inline comment: the caller supplies a fresh scalar.
+      out.push(key + ': ' + scalar)
+      // If the replaced line opened a block scalar, skip its indented body.
+      if (/:\s*[|>][-+]?\s*$/.test(line)) skipChildren = true
+      continue
+    }
+    out.push(line)
+  }
+  if (!replaced) out.push(key + ': ' + scalar)
   const rest = text.slice(match[0].length)
   return '---' + nl + out.join(nl) + nl + '---' + nl + rest
 }
@@ -267,6 +286,11 @@ async function listSkills(config, skillsSvc) {
 }
 
 function isInside(root, target) {
+  // Lexical check only. Callers pass names already validated by NAME_RE
+  // (lowercase/digits/hyphens, no separators), so the constructed path cannot
+  // escape `root`. We deliberately do NOT resolve symlinks: DSH commonly
+  // junctions a skill directory to another drive, and realpath would wrongly
+  // reject those legitimate skills as "outside root".
   const rel = path.relative(root, target)
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
@@ -285,14 +309,27 @@ function findSkillFile(config, name, sourceId) {
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let data = ''
+    const chunks = []
+    let total = 0
+    let settled = false
+    const fail = (err) => {
+      if (settled) return
+      settled = true
+      req.destroy()
+      reject(err)
+    }
     req.on('data', chunk => {
-      data += chunk
-      if (data.length > 2 * 1024 * 1024) reject(new Error('payload too large'))
+      if (settled) return
+      total += chunk.length
+      if (total > 2 * 1024 * 1024) return fail(new Error('payload too large'))
+      chunks.push(chunk)
     })
     req.on('end', () => {
+      if (settled) return
+      settled = true
       try {
-        resolve(data ? JSON.parse(data) : {})
+        const text = Buffer.concat(chunks).toString('utf8')
+        resolve(text ? JSON.parse(text) : {})
       } catch (error) {
         reject(error)
       }
@@ -390,12 +427,40 @@ function makeZip(entries) {
   eocd.writeUInt16LE(0, 20)
   return Buffer.concat([...chunks, ...central, eocd])
 }
-function collectDirFiles(dir, base, out) {
+// Collect every file under a skill directory for export. Follows directory
+// junctions/symlinks (DSH skills are frequently junctioned to another drive),
+// guards against symlink cycles, and caps total bytes so a bad link cannot
+// exhaust memory. `seen` tracks realpaths of visited directories.
+function collectDirFiles(dir, base, out, seen, budget) {
+  const visited = seen || new Set()
+  const limit = budget && typeof budget.left === 'number' ? budget : { left: 64 * 1024 * 1024 }
+  let real
+  try { real = fs.realpathSync(dir) } catch { return }
+  if (visited.has(real)) return
+  visited.add(real)
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, ent.name)
     const rel = base ? base + '/' + ent.name : ent.name
-    if (ent.isDirectory()) collectDirFiles(full, rel, out)
-    else if (ent.isFile()) out.push({ name: rel, data: fs.readFileSync(full) })
+    let isDir = ent.isDirectory()
+    let isFile = ent.isFile()
+    // Dirent reports false for junctions/symlinks; resolve with lstat/stat.
+    if (!isDir && !isFile && ent.isSymbolicLink()) {
+      try {
+        const st = fs.statSync(full)
+        isDir = st.isDirectory()
+        isFile = st.isFile()
+      } catch { /* dangling link */ continue }
+    }
+    try {
+      if (isDir) collectDirFiles(full, rel, out, visited, limit)
+      else if (isFile) {
+        const st = fs.statSync(full)
+        if (st.size > limit.left) continue // skip oversized file
+        const data = fs.readFileSync(full)
+        limit.left -= data.length
+        out.push({ name: rel, data })
+      }
+    } catch { /* skip unreadable file */ }
   }
 }
 
@@ -415,6 +480,7 @@ function httpsGetJson(url, headers) {
           reject(new Error('invalid JSON from GitHub: ' + error.message))
         }
       })
+      res.on('error', reject)
     })
     req.on('timeout', () => req.destroy(new Error('GitHub 请求超时')))
     req.on('error', reject)
@@ -436,14 +502,16 @@ function parseJsonBody(text) {
 }
 
 /** Native HTTPS GET returning raw text; relaxed-TLS fallback for MITM proxies. */
-function httpsGetText(url, headers) {
+function httpsGetText(url, headers, redirects) {
+  const hops = typeof redirects === 'number' ? redirects : 0
   const perform = (rejectUnauthorized) => new Promise((resolve, reject) => {
     const req = https.get(url, { headers, timeout: 15000, rejectUnauthorized }, (res) => {
-      // Follow one redirect (raw.githubusercontent.com sometimes 302s).
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume()
-        resolve(httpsGetText(new URL(res.headers.location, url).toString(), headers))
-        return
+        if (hops >= 5) return reject(new Error('too many redirects'))
+        const next = new URL(res.headers.location, url).toString()
+        if (next === url) return reject(new Error('redirect loop'))
+        return resolve(httpsGetText(next, headers, hops + 1))
       }
       let data = ''
       res.on('data', chunk => {
@@ -451,6 +519,7 @@ function httpsGetText(url, headers) {
         if (data.length > 2 * 1024 * 1024) req.destroy(new Error('response too large'))
       })
       res.on('end', () => resolve({ status: res.statusCode, text: data }))
+      res.on('error', reject)
     })
     req.on('timeout', () => req.destroy(new Error('GitHub 请求超时')))
     req.on('error', reject)
@@ -474,14 +543,17 @@ function rankSkillPath(p) {
  * corrupts binary assets (images, fonts, archives) — skill folders ship those
  * routinely, so installation needs the byte-exact form.
  */
-function httpsGetBuffer(url, headers, maxBytes) {
+function httpsGetBuffer(url, headers, maxBytes, redirects) {
   const limit = typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : 8 * 1024 * 1024
+  const hops = typeof redirects === 'number' ? redirects : 0
   const perform = (rejectUnauthorized) => new Promise((resolve, reject) => {
     const req = https.get(url, { headers, timeout: 20000, rejectUnauthorized }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume()
-        resolve(httpsGetBuffer(new URL(res.headers.location, url).toString(), headers, maxBytes))
-        return
+        if (hops >= 5) return reject(new Error('too many redirects'))
+        const next = new URL(res.headers.location, url).toString()
+        if (next === url) return reject(new Error('redirect loop'))
+        return resolve(httpsGetBuffer(next, headers, maxBytes, hops + 1))
       }
       const chunks = []
       let total = 0
@@ -491,6 +563,7 @@ function httpsGetBuffer(url, headers, maxBytes) {
         chunks.push(chunk)
       })
       res.on('end', () => resolve({ status: res.statusCode, buffer: Buffer.concat(chunks) }))
+      res.on('error', reject)
     })
     req.on('timeout', () => req.destroy(new Error('GitHub 请求超时')))
     req.on('error', reject)
@@ -1046,7 +1119,7 @@ export function apply(ctx, config = {}) {
             if (!/^---\r?\n/.test(text)) throw new Error('skill has no frontmatter; cannot toggle')
             // DSH honours `disable-model-invocation: true` to exclude a skill from
             // the model catalog; `enabled:false` sets that key, `true` clears it.
-            const next = patchFrontmatterKey(text, 'disable-model-invocation', enabled ? 'false' : 'true')
+            const next = patchFrontmatterKey(text, 'disable-model-invocation', enabled ? 'false' : 'true', true)
             fs.writeFileSync(hit.file, next, 'utf8')
             mentionCache.at = 0 // visibility changed; @ catalog must re-read
             return send(res, 200, { ok: true })
@@ -1080,18 +1153,45 @@ export function apply(ctx, config = {}) {
             if (fs.existsSync(destDir) || fs.existsSync(path.join(hit.root.dir, nextName + '.md'))) {
               return send(res, 409, { ok: false, error: '目标名称已存在' })
             }
-            const text = fs.readFileSync(hit.file, 'utf8')
-            const parsed = parseFrontmatter(text)
-            // Rewrite `name` so the copy registers under its own name; everything
-            // else in the frontmatter is preserved verbatim.
-            let out = parsed.hasFrontmatter
-              ? patchFrontmatterKey(text, 'name', nextName)
-              : serializeFrontmatter({ name: nextName, description: parsed.frontmatter.description || nextName }, text)
             fs.mkdirSync(destDir, { recursive: true })
-            const destFile = path.join(destDir, 'SKILL.md')
-            fs.writeFileSync(destFile, out, 'utf8')
+            let destFile
+            let copied = 0
+            if (hit.file.endsWith('SKILL.md')) {
+              // Directory-style skill: copy every file (references/, scripts/,
+              // assets/...) so the clone is not a broken stub with dangling refs.
+              const files = []
+              collectDirFiles(path.dirname(hit.file), '', files)
+              for (const f of files) {
+                const target = path.join(destDir, f.name.split('/').join(path.sep))
+                if (!isInside(destDir, target)) continue
+                try {
+                  fs.mkdirSync(path.dirname(target), { recursive: true })
+                  fs.writeFileSync(target, f.data)
+                  copied++
+                } catch { /* skip unreadable file */ }
+              }
+              destFile = path.join(destDir, 'SKILL.md')
+              if (!fs.existsSync(destFile)) {
+                fs.rmSync(destDir, { recursive: true, force: true })
+                return send(res, 500, { ok: false, error: '复制失败：源技能缺少 SKILL.md' })
+              }
+              const text = fs.readFileSync(destFile, 'utf8')
+              const out = /^---\r?\n/.test(text)
+                ? patchFrontmatterKey(text, 'name', nextName)
+                : serializeFrontmatter({ name: nextName }, text)
+              fs.writeFileSync(destFile, out, 'utf8')
+            } else {
+              // Flat <name>.md skill: single file.
+              const text = fs.readFileSync(hit.file, 'utf8')
+              const out = /^---\r?\n/.test(text)
+                ? patchFrontmatterKey(text, 'name', nextName)
+                : serializeFrontmatter({ name: nextName }, text)
+              destFile = path.join(hit.root.dir, nextName + '.md')
+              fs.writeFileSync(destFile, out, 'utf8')
+              copied = 1
+            }
             mentionCache.at = 0
-            return send(res, 200, { ok: true, name: nextName, path: destFile })
+            return send(res, 200, { ok: true, name: nextName, path: destFile, files: copied })
           }
           case 'stats': {
             // Cheap aggregate for the panel header: counts by source, sizes, and
@@ -1146,6 +1246,12 @@ export function apply(ctx, config = {}) {
               }
             }
             if (!zipEntries.length) return send(res, 404, { ok: false, error: '没有可导出的文件' + (missing.length ? '：' + missing.join('、') : '') })
+            if (zipEntries.length > 60000) return send(res, 413, { ok: false, error: '文件数过多（超过 60000），请分批导出' })
+            // Cap total uncompressed bytes so a pathological skill cannot OOM
+            // the host when makeZip concatenates every file.
+            let totalBytes = 0
+            for (const e of zipEntries) totalBytes += e.data.length
+            if (totalBytes > 256 * 1024 * 1024) return send(res, 413, { ok: false, error: '总大小超过 256MB，请分批导出' })
             const zip = makeZip(zipEntries)
             const stamp = new Date().toISOString().slice(0, 10)
             sendBinary(res, 200, zip, 'application/zip', 'skills-' + stamp + '.zip')
@@ -1317,7 +1423,7 @@ export function apply(ctx, config = {}) {
                 fm.name = name
                 if (!fm.description) fm.description = 'Installed from GitHub repo ' + fullName
                 const outText = parsed.hasFrontmatter
-                  ? patchFrontmatterKey(patchFrontmatterKey(text, 'name', name), 'description', JSON.stringify(String(fm.description)))
+                  ? patchFrontmatterKey(patchFrontmatterKey(text, 'name', name), 'description', fm.description)
                   : serializeFrontmatter({ name, description: fm.description }, text)
                 fs.writeFileSync(file, outText, 'utf8')
                 // Report resources the repo shipped but that never landed on
