@@ -182,6 +182,7 @@ GitHub 搜索优先用原生 HTTPS（针对 MITM 代理做了宽松 TLS 回退�
 - **健壮性（v1.10.0）**：修复并加固了多处边界情况——frontmatter 块标量（`description: |`）被改写时不再留下孤儿缩进行；嵌套键（如 `metadata.name`）不会被顶层键替换误改；自生成的 YAML 值统一加引号，避免 `yes`/`123` 之类的类型漂移；复制 skill 会连同整个资源目录一起克隆；批量导出跟随 junction/符号链接、带循环检测与大小上限；网络请求有重定向次数上限和超时；请求体按 Buffer 累积，中文不会在分包边界被截断。
 - **WorkBuddy 导入兼容（v1.12.0）**：详情页的导出改为单 skill ZIP，`SKILL.md` 放在压缩包根部、配套资源并列、frontmatter 补齐 `name`/`description`，符合 WorkBuddy「导入技能」的 `locateSkillRoot` 规则（根部有 `SKILL.md`，或只包一层目录）。批量导出保留为备份用途并明确标注不可直接导入 WorkBuddy。
 - **右侧栏安装（v1.11.0）**：在 `sidebar.right.tab.document.actions` 与 `deliverables.review.file.actions` 两个宿主 slot 注入安装按钮；后者通过 `changes.summary` 路由与会话 cwd 解析出被审查文件的绝对路径。所有 slot 注册各自独立并以 `ctx.effect` 管理生命周期，宿主未暴露对应 slot 时静默降级，不影响面板与其它功能。
+- **DSH 0.3.0 兼容（v1.13.0）**：对照 0.3.0（`dsh-v0.3.0-rc.4`）源码逐项核对，无需改动即可运行——预设 9 个插件包名与配置项不变（`dsh-persona` 的 `prefix`、`dsh-tool-fs` 的 `applyPatch`、`dsh-skill-filesystem` 的 `customSkillDirs` 等）；`agent-preset` 的 `id/name/description/order/plugins` 与注册机制不变；bundle patch 的 `insert` / `!!js` 表达式、`dsh.client` 的 `platform/immediately/inject` 与 `window.__ModuleLoader__` 不变；客户端 `commandUi`、`inputTriggers`、`slots`、`uiWorkspace`、`conversation`、`sidebar.panellist`、`layout.main` 及输入触发与命令贡献的类型签名均未变；`systemPrompt.section` 仍在。0.2.3-alpha.2 起新增的 `useTheme` / `useMediaQuery` / `useMobile` 标准 prop 由框架注入，本插件不手搓 slot props，无需改；list slot 新增的 `[data-slot-item]` 包裹层不影响只按 `.skm-*` 类名选择的样式；React 19 客户端运行时下无已移除 API。`package.json` 刻意不声明 `engines.dsh`，沿用默认 peer 规则，版本跨度最大。
 
 ## 目录结构
 

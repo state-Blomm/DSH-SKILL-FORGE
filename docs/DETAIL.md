@@ -26,5 +26,6 @@
 - v1.10.0 加固：frontmatter 块标量与嵌套键改写不再损坏 YAML；自生成 YAML 值统一加引号防类型漂移；复制 skill 克隆整个资源目录；批量导出跟随 junction/符号链接并有循环检测与大小上限；网络请求有重定向上限与超时，请求体按 Buffer 累积避免中文截断；详情导出使用含 frontmatter 的原文。
 - v1.11.0 右侧栏入口：在 `sidebar.right.tab.document.actions`（owner 直接给绝对路径）与 `deliverables.review.file.actions`（变更审查，owner 只给 actionUrl，经 `changes.summary` 路由与会话 cwd 解析路径）两个宿主 slot 注入安装按钮；各注册独立、用 `ctx.effect` 管理生命周期，宿主无对应 slot 时静默降级。
 - v1.12.0 WorkBuddy 导入兼容：新增 `exportSkillZip`，单 skill 导出时 `SKILL.md` 置于 ZIP 根部、资源并列、frontmatter 补齐 `name`/`description`，符合 WorkBuddy 的 `locateSkillRoot`（根部有 `SKILL.md` 或只包一层目录）。批量导出 `exportBundle` 保留为备份用途，文档标明其不可直接导入 WorkBuddy。
+- v1.13.0 DSH 0.3.0 兼容核对：按 0.3.0 源码复核预设包（persona/tool-fs/tool-fs-search/skill-filesystem/tool-skill/tool-todo/tool-ask-user/compaction-basic/command-compact）、`agent-preset` 配置与注册、bundle patch 的 `insert`/`!!js`、`dsh.client` 声明、`window.__ModuleLoader__`、客户端 `commandUi`/`inputTriggers`/`slots`/`uiWorkspace`/`conversation`/`sidebar.panellist`/`layout.main` 及 `systemPrompt.section`，均未变化；0.2.3-alpha.2 新增的 `useTheme`/`useMediaQuery`/`useMobile` 标准 prop 由框架注入，本插件不手搓 slot props，list slot 的 `[data-slot-item]` 包裹层不影响 `.skm-*` 类名样式。`engines.dsh` 保持不声明。
 
 限制：在面板中以只读方式预览 skill 正文；编辑正文请使用你熟悉的文件工具直接修改 `SKILL.md`，面板会自动反映改动。
