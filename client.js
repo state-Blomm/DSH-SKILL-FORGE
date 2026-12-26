@@ -592,8 +592,13 @@ window.__ModuleLoader__.load({
   transition:background .15s,border-color .15s;}
 .skm-btn:hover:not(:disabled){border-color:var(--dsw-alias-border-l2);}
 .skm-btn:active:not(:disabled){transform:translateY(1px);}
-.skm-btn.primary{background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base);border-color:transparent;}
-.skm-btn.primary:hover:not(:disabled){opacity:.88;}
+/* Primary buttons follow DSH's own button tokens. Do NOT use --dsw-alias-bg-base
+   as a text colour: background skins (e.g. dsh-video-skin) override it with a
+   translucent rgba(), which made the label invisible on light-filled buttons. */
+.skm-btn.primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));
+  color:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-label-primary-inverted,var(--dsw-alias-bg-base)));
+  border-color:transparent;}
+.skm-btn.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary));opacity:.92;}
 .skm-btn.danger{color:var(--dsw-alias-state-error-primary);}
 .skm-btn.danger:hover:not(:disabled){border-color:var(--dsw-alias-state-error-primary);}
 .skm-btn:disabled{opacity:.45;cursor:default;}
@@ -686,7 +691,9 @@ window.__ModuleLoader__.load({
    invisible (white on white) — that is why the Search button vanished. */
 .skm-modal .skm-input{background:var(--dsw-alias-bg-base);}
 .skm-modal .skm-btn:not(.primary){background:var(--dsw-alias-bg-base);}
-.skm-modal .skm-btn.primary{background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base);border-color:transparent;}
+.skm-modal .skm-btn.primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));
+  color:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-label-primary-inverted,var(--dsw-alias-bg-base)));
+  border-color:transparent;}
 .skm-modal-head{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);flex:none;}
 .skm-modal-title{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;flex:1;}
 /* Body never scrolls: the search controls stay visible, only the result list

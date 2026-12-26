@@ -183,6 +183,7 @@ GitHub 搜索优先用原生 HTTPS（针对 MITM 代理做了宽松 TLS 回退�
 - **WorkBuddy 导入兼容（v1.12.0）**：详情页的导出改为单 skill ZIP，`SKILL.md` 放在压缩包根部、配套资源并列、frontmatter 补齐 `name`/`description`，符合 WorkBuddy「导入技能」的 `locateSkillRoot` 规则（根部有 `SKILL.md`，或只包一层目录）。批量导出保留为备份用途并明确标注不可直接导入 WorkBuddy。
 - **右侧栏安装（v1.11.0）**：在 `sidebar.right.tab.document.actions` 与 `deliverables.review.file.actions` 两个宿主 slot 注入安装按钮；后者通过 `changes.summary` 路由与会话 cwd 解析出被审查文件的绝对路径。所有 slot 注册各自独立并以 `ctx.effect` 管理生命周期，宿主未暴露对应 slot 时静默降级，不影响面板与其它功能。
 - **DSH 0.3.0 兼容（v1.13.0）**：对照 0.3.0（`dsh-v0.3.0-rc.4`）源码逐项核对，无需改动即可运行——预设 9 个插件包名与配置项不变（`dsh-persona` 的 `prefix`、`dsh-tool-fs` 的 `applyPatch`、`dsh-skill-filesystem` 的 `customSkillDirs` 等）；`agent-preset` 的 `id/name/description/order/plugins` 与注册机制不变；bundle patch 的 `insert` / `!!js` 表达式、`dsh.client` 的 `platform/immediately/inject` 与 `window.__ModuleLoader__` 不变；客户端 `commandUi`、`inputTriggers`、`slots`、`uiWorkspace`、`conversation`、`sidebar.panellist`、`layout.main` 及输入触发与命令贡献的类型签名均未变；`systemPrompt.section` 仍在。0.2.3-alpha.2 起新增的 `useTheme` / `useMediaQuery` / `useMobile` 标准 prop 由框架注入，本插件不手搓 slot props，无需改；list slot 新增的 `[data-slot-item]` 包裹层不影响只按 `.skm-*` 类名选择的样式；React 19 客户端运行时下无已移除 API。`package.json` 刻意不声明 `engines.dsh`，沿用默认 peer 规则，版本跨度最大。
+- **主按钮主题兼容（v1.13.1）**：主按钮改用 DSH 官方按钮令牌——背景 `--dsw-alias-button-primary-fill`、文字 `--dsw-alias-label-primary-foreground`、悬停 `--dsw-alias-button-primary-hover`（均带旧令牌兜底）。此前文字误用 `--dsw-alias-bg-base`，在 `dsh-video-skin` 等把该变量覆盖成半透明 `rgba()` 的背景皮肤下会变成透明色，导致「新建技能」「创建」等主按钮文字不可见；现在按钮配色与 DSH 自身按钮一致，随明暗主题与第三方主题自动适配。
 
 ## 目录结构
 
